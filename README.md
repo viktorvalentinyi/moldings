@@ -32,6 +32,7 @@ prompt ──> complexity score (0–100) ──> execution plan
 | **Fast previews** | A dependency-free CPU rasterizer renders the in-memory scene straight from geometry into labeled PNG contact sheets — no GPU, no browser, no GLB round-trip. Used mid-progress and for final review. |
 | **Complexity benchmark** | The AI gives a quick 0–100 score right after the prompt. Deterministic bands turn it into: number of parts, number of worker agents, review cadence, per-worker time budget, total budget and detail level. |
 | **Swarm orchestration** | For every model except **Claude Opus, any Gemini model and ChatGPT Astra**, multiple worker agents each build one part (`parts/<part>.mjs`) while a head orchestrator polls previews every `reviewEverySeconds`, gives short feedback, interrupts/reassigns runaway workers and assembles the model. Exempt models run single-agent; **Claude Opus never spawns subagents/swarms** (no excess usage). |
+| **Moldings SDK** | Bundled thin helper layer (`import … from "moldings/sdk"`): `roundedBox`, `extrudeProfile`, `lathe`, `tube`, `cylinder`, `sphere`, `torus`, `capsule`; precision helpers `placeOn`, `stack`, `snapToFloor`, `centerOn`, `mirror`, `radialArray`, `linearArray`; `material`/`mesh`/`group`; `bounds`, `measure`, `validateScene`. Smooth defaults by construction; returns normal Three.js objects, raw `THREE.*` always available. |
 | **Precision & style guidance** | The skill demands **pixel-accurate assembly** (shared dimension sheet, exact mates, flush or tiny-embed joints, anchor-based placement, no gaps/floating/clipping) and **no rigid low-poly / blocky primitives unless the user explicitly asked for that style** — default to smooth refined forms (24–64 segments, bevels, layered detail). It also tells the agent to judge the painted model and watch for blurry / stretched textures. |
 | **Final 6-angle check** | `verify` picks **6 random view directions with ≥ 45° minimum pairwise separation** and mixed elevations (randomly rotated octahedron), renders one labeled sheet, and reports floor/centering/triangle checks. The orchestrator checks every part for placement, alignment and proportions. |
 | **Local self-improvement KB** | A small local RAG knowledge base at `~/.moldings/kb/entries.jsonl` (per device, never uploaded). Retrieved before planning, updated after finished work with 0–3 validated, distilled lessons. BM25-style lexical search, dedupe/merge, prune. |
@@ -105,6 +106,40 @@ no subagents — on Opus this is a hard guard to avoid excessive usage). Every o
 | Anthropic | `ANTHROPIC_API_KEY` |
 | Gemini | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 
+## Moldings SDK (bundled helpers)
+
+Source modules can import the helper SDK with a bare specifier (the engine's loader
+resolves `moldings/sdk` and `three` to the bundled copies — nothing to install):
+
+```js
+import {
+  roundedBox, lathe, material, mesh, group,
+  placeOn, snapToFloor, centerOn, radialArray, validateScene,
+} from "moldings/sdk";
+
+export default function build(THREE) {
+  const root = group("lantern");
+  const base = mesh("base", roundedBox({ width: 1.2, height: 0.12, depth: 1.2, radius: 0.2, bevel: 0.025 }), material({ color: 0x2e3440 }));
+  const body = mesh("body", lathe({ points: [[0, 0], [0.22, 0.02], [0.3, 0.2], [0.16, 0.5], [0, 0.52]], segments: 56 }), material({ color: 0xd9a45b }));
+  placeOn(body, base, { gap: 0 });
+  root.add(base, body);
+  snapToFloor(root);
+  centerOn(root);
+  validateScene(root); // { ok, errors, warnings, stats }
+  return root;
+}
+```
+
+| Group | Helpers |
+| --- | --- |
+| Geometry (→ `THREE.BufferGeometry`, exact dims) | `roundedBox`, `extrudeProfile`, `lathe`, `tube`, `cylinder`, `sphere`, `torus`, `capsule` |
+| Placement (→ object, exact math) | `placeOn(obj, support, { gap, center, dx, dz })`, `stack([…], { gap })`, `snapToFloor`, `centerOn`, `mirror`, `radialArray`, `linearArray` |
+| Scene / material | `mesh(name, geo, mat)`, `group(name, children)`, `material({ color, roughness, metalness, … })` |
+| Measure / QA | `bounds`, `measure`, `validateScene` (off-floor, off-centre, unnamed, duplicate names, non-finite or degenerate triangles) |
+
+Everything returns ordinary Three.js objects, so raw `THREE.*` can be mixed in freely.
+Demo: [`examples/sdk-demo/source.mjs`](./examples/sdk-demo/source.mjs).
+
 ## Source module contract
 
 ```js
@@ -177,6 +212,7 @@ numbered tiles in one contact sheet PNG.
 ```
 bin/moldings.mjs          CLI entry
 icon.png                  repository icon (glossy black cube with M on each face)
+sdk/index.mjs             Moldings SDK (geometry builders, placement, validation)
 src/plan.mjs              complexity bands + model routing
 src/scene.mjs             load scene (loader hook, FileReader polyfill), analyze
 src/build.mjs             GLB export + asset.json

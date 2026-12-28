@@ -3,24 +3,28 @@
 // Contract:
 //   - export default function build(THREE) returns a THREE.Group (or Mesh / Scene).
 //   - Units are metres, +Y is up, the model rests on y = 0 and is centred on x/z.
-//   - Name important nodes (groups / meshes) so reviews and edits are precise.
-//   - Art style comes from the prompt / reference image only.
+//   - Use the Moldings SDK helpers (`import ... from "moldings/sdk"`) for smooth /
+//     rounded primitives and exact placement; raw THREE.* still works anywhere.
+//   - Style: no rigid low-poly / blocky shapes unless the user explicitly asked for
+//     that style. Name important nodes so reviews and `preview --filter` work.
 //
 // Fast loop:
 //   node bin/moldings.mjs preview . --views 4 --size 256
-//   node bin/moldings.mjs build . --out .
 //   node bin/moldings.mjs verify . --out previews/final-6.png
+//   node bin/moldings.mjs build . --out .
+
+import { group, material, mesh, roundedBox, snapToFloor, validateScene } from "moldings/sdk";
 
 export default function build(THREE) {
-  const group = new THREE.Group();
-  group.name = "asset";
-
-  // Example placeholder — replace with the real geometry.
-  const material = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.7 });
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
-  mesh.name = "placeholder";
-  mesh.position.y = 0.5;
-  group.add(mesh);
-
-  return group;
+  const root = group("asset");
+  const body = mesh(
+    "body",
+    roundedBox({ width: 1, height: 1, depth: 1, radius: 0.14, bevel: 0.025 }),
+    material({ color: 0x9aa4b2 }),
+  );
+  root.add(body);
+  snapToFloor(root);
+  // validateScene(root) -> { ok, errors, warnings, stats } — catches off-floor,
+  // off-centre, unnamed or degenerate geometry before you render.
+  return root;
 }

@@ -6,8 +6,12 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const threeRoot = pathToFileURL(join(here, "..", "vendor", "three") + "/");
+const sdkEntry = pathToFileURL(join(here, "..", "sdk", "index.mjs")).href;
 
 export async function resolve(specifier, context, nextResolve) {
+  if (specifier === "moldings/sdk" || specifier === "moldings-sdk") {
+    return { url: sdkEntry, shortCircuit: true };
+  }
   if (specifier === "three") {
     return {
       url: new URL("build/three.module.js", threeRoot).href,

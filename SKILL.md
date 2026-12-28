@@ -60,6 +60,54 @@ No npm install is needed. Node >= 20 required.
   model.json           { name, prompt, source, engine, createdAt }
 ```
 
+## Moldings SDK (use it by default for geometry & placement)
+
+The engine bundles a thin helper SDK over Three.js r187. Import it with the bare
+specifier `moldings/sdk` (resolved automatically by the engine loader — no install):
+
+```js
+import {
+  roundedBox, extrudeProfile, lathe, tube, cylinder, sphere, torus, capsule,
+  mesh, group, material,
+  placeOn, snapToFloor, centerOn, stack, mirror, radialArray, linearArray,
+  bounds, measure, validateScene,
+} from "moldings/sdk";
+```
+
+- **Geometry builders** return ordinary `THREE.BufferGeometry` (smooth segment defaults
+  so models don't look low-poly):
+  - `roundedBox({ width, height, depth, radius = 0.1, bevel = 0.02, segments = 8 })` —
+    soft/rounded box centred at the origin, exact overall dimensions.
+  - `extrudeProfile({ points, depth = 0.2, bevel = 0.02, holes = [], curveSegments })` —
+    extrude a 2D outline `[[x,y], ...]` centred on z = 0, exact outline bounds.
+  - `lathe({ points, segments = 48 })` — revolve `[[radius, y], ...]` around Y.
+  - `tube({ points, radius = 0.05, radialSegments = 16, closed })` — sweep along a 3D
+    path (or a `THREE.Curve`).
+  - `cylinder({ radiusTop, radiusBottom, height, segments = 32 })`,
+    `sphere({ radius, widthSegments = 32, heightSegments = 24 })`,
+    `torus({ radius, tube, tubularSegments = 64, radialSegments = 16, arc })`,
+    `capsule({ radius, length, radialSegments = 24 })`.
+- **Placement / precision helpers** (all return the object/group, exact math):
+  - `placeOn(obj, support, { gap = 0, center = true, dx = 0, dz = 0 })` — rest `obj`
+    on another object's top (or a number = floor y), centred over it by default.
+  - `stack([a, b, c], { gap = 0 })` — stack upward, each centred on the previous.
+  - `snapToFloor(obj, y = 0)` / `centerOn(obj, { x = 0, z = 0 })`.
+  - `mirror(obj, "x" | "y" | "z")` — mirrored copy across the parent-origin plane.
+  - `radialArray(obj, { count = 6, radius = 1, startAngle = 0, axis = "y" })` — circular
+    array of clones facing outward (+Z).
+  - `linearArray(obj, { count = 3, step = [0.2, 0, 0] })`.
+- **Inspection / QA:**
+  - `bounds(obj)` → `{ min, max, size, center }` (arrays, world space).
+  - `measure(root)` → `{ triangles, meshes, materials, bounds }`.
+  - `validateScene(root, { floorY = 0, tolerance = 0.02 })` → `{ ok, errors, warnings,
+    stats }` — flags off-floor / off-centre models, unnamed meshes, duplicate names,
+    non-finite positions and degenerate triangles. Call it before rendering.
+- `mesh(name, geometry, material)` and `group(name, children)` make named nodes;
+  `material({ color, roughness = 0.55, metalness = 0.12, ... })` gives calm
+  MeshStandardMaterial defaults.
+- SDK objects are normal Three.js objects — **drop into raw `THREE.*` whenever a shape
+  needs it** (no limit on creativity). Full demo: `examples/sdk-demo/source.mjs`.
+
 ## Step 1 — complexity score & execution plan (do this first, quickly)
 
 Right after the user's prompt, give one quick complexity estimate **0–100** using this
@@ -172,6 +220,11 @@ export default function build(THREE) {
   return g;
 }
 ```
+
+Prefer the **Moldings SDK** (`roundedBox`, `placeOn`, `stack`, `radialArray`, `mirror`,
+`validateScene`, …) for geometry and placement, then drop into raw `THREE` for custom
+details. Verify `validateScene(root)` reports `ok: true` with no off-floor / off-centre
+warnings before exporting.
 
 Quick full-model preview (one PNG, several views):
 

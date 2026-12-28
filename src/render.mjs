@@ -110,6 +110,7 @@ export function prepareTriangles(root, THREE, { filter } = {}) {
     const index = geometry.index ? geometry.index.array : null;
     const matrix = node.matrixWorld;
     nMat.getNormalMatrix(matrix);
+    const mirrored = matrix.determinant() < 0;
     const materials = Array.isArray(node.material) ? node.material : [node.material];
     const groups =
       Array.isArray(node.material) && Array.isArray(geometry.groups) && geometry.groups.length > 0
@@ -147,7 +148,7 @@ export function prepareTriangles(root, THREE, { filter } = {}) {
         fn.crossVectors(e1, e2);
         const len = fn.length();
         if (!(len > 1e-12)) continue; // skip degenerate triangles
-        fn.multiplyScalar(1 / len);
+        fn.multiplyScalar((mirrored ? -1 : 1) / len);
         readNormal(i0, na);
         readNormal(i1, nb);
         readNormal(i2, nc);
