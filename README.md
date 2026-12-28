@@ -98,6 +98,14 @@ Routing: **Claude Opus** (any), **any Gemini**, **ChatGPT Astra** → `single` (
 no subagents — on Opus this is a hard guard to avoid excessive usage). Every other model
 (or no model id) → `swarm`.
 
+### Prompt score overrides
+
+The user's prompt can override the quick estimate: explicit instructions like “score
+this to 100 complexity” or “complexity: 85” set that score, and full-effort wording
+(“give it your all”, “go all out”, “maximum effort”, “don’t hold back”, “as detailed as
+possible”) forces **100**. Pass the user's prompt with `plan --prompt "<text>"`; the plan
+records `scoreOverride` when this happens.
+
 ### Optional API runner env vars
 
 | Provider | Env |

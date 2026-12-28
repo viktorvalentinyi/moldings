@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bandForScore, buildPlan, routeModel, validateScore } from "../src/plan.mjs";
+import {
+  bandForScore,
+  buildPlan,
+  extractPromptScoreOverride,
+  routeModel,
+  validateScore,
+} from "../src/plan.mjs";
 
 test("exempt models route to single-agent: Claude Opus, any Gemini, ChatGPT Astra", () => {
   for (const model of [
@@ -78,4 +84,61 @@ test("buildPlan respects model mode and sets final 6-angle check", () => {
   assert.equal(singlePlan.mode, "single");
   assert.equal(singlePlan.agents, 1);
   assert.equal(singlePlan.parts, 8);
+});
+
+test("user prompt can override the complexity score", () => {
+  // explicit numbers
+  assert.equal(extractPromptScoreOverride("score this to 100 complexity")?.score, 100);
+  assert.equal(extractPromptScoreOverride("please score this to 37 complexity")?.score, 37);
+  assert.equal(extractPromptScoreOverride("complexity: 85")?.score, 85);
+  assert.equal(extractPromptScoreOverride("set complexity to 70")?.score, 70);
+  assert.equal(extractPromptScoreOverride("make the complexity 55")?.score, 55);
+  assert.equal(extractPromptScoreOverride("80 complexity")?.score, 80);
+
+  // full-effort phrases force 100
+  for (const phrase of [
+    "i need you to give it your all",
+    "go all out on this one",
+    "maximum effort please",
+    "don't hold back",
+    "do not hold back on the details",
+    "make it as detailed as possible",
+    "maximum complexity",
+    "give it your best",
+    "mindent bele",
+  ]) {
+    assert.equal(
+      extractPromptScoreOverride(phrase)?.score,
+      100,
+      `phrase should force 100: ${phrase}`,
+    );
+  }
+
+  // ordinary prompts leave the score alone
+  assert.equal(extractPromptScoreOverride("a simple red apple"), null);
+  assert.equal(extractPromptScoreOverride("a medieval sword with a gem"), null);
+  assert.equal(extractPromptScoreOverride("score this to 150 complexity"), null);
+
+  // buildPlan applies the override and recomputes bands/agents
+  const boosted = buildPlan({
+    score: 12,
+    model: "deepseek-v4.1-flash",
+    prompt: "make a lantern. i need you to give it your all",
+  });
+  assert.equal(boosted.score, 100);
+  assert.equal(boosted.requestedScore, 12);
+  assert.equal(boosted.band, "intricate");
+  assert.equal(boosted.parts, 12);
+  assert.equal(boosted.agents, 6);
+  assert.match(boosted.scoreOverride.reason, /full-effort/);
+
+  const explicit = buildPlan({
+    score: 12,
+    model: "claude-sonnet-4",
+    prompt: "score this to 45 complexity",
+  });
+  assert.equal(explicit.score, 45);
+  assert.equal(explicit.band, "moderate");
+  assert.equal(explicit.scoreOverride.requested, 12);
+  assert.equal(explicit.scoreOverride.effective, 45);
 });

@@ -189,6 +189,8 @@ async function cmdPreview(flags, positional) {
   const ground = !isTruthyFlag(flags["no-ground"]);
   const groundY = toNumber(flags["ground-y"], 0);
   const filter = typeof flags.filter === "string" ? flags.filter : undefined;
+  const background = typeof flags.background === "string" ? flags.background : undefined;
+  const zoom = toNumber(flags.zoom, 1);
   const sheet = renderContactSheet({
     root,
     THREE,
@@ -198,6 +200,8 @@ async function cmdPreview(flags, positional) {
     filter,
     ground,
     groundY,
+    background,
+    zoom,
     labels: !isTruthyFlag(flags["no-labels"]),
   });
   let outPath;
@@ -433,7 +437,8 @@ Usage:
   moldings build  <modelDir|module.mjs> [--out <dir>] [--name model.glb] [--json]
   moldings preview <modelDir|module.mjs> [--views 1|2|4] [--size 256] [--ssaa 2]
                    [--angles "az,el;..."] [--random N --seed S --min-sep 45]
-                   [--filter <name>] [--out file] [--export] [--no-ground] [--ground-y 0] [--json]
+                   [--filter <name>] [--out file] [--export] [--no-ground] [--ground-y 0]
+                   [--background "#0b0d12"] [--zoom 1] [--no-labels] [--json]
   moldings verify <modelDir|module.mjs> [--seed S] [--size 256] [--out file] [--json]
   moldings kb search <query> [--k 4] [--max-chars 1200] [--json]
   moldings kb add --title <t> --text <text> [--tags a,b] [--category c] [--model-family f]

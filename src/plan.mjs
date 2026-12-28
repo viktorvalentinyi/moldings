@@ -129,19 +129,101 @@ export function validateScore(score) {
   return Math.round(n);
 }
 
+// Phrases in the user's own prompt that override the complexity score. Explicit
+// "score this to 85" / "complexity: 70" numbers set that score; effort cues such as
+// "give it your all" / "go all out" / "maximum effort" force the maximum (100).
+const PROMPT_SCORE_PATTERNS = [
+  {
+    pattern: /\bscore\s+(?:this|it|the\s+(?:task|model|prompt))\s+(?:to|at|as)\s*(?:=|:)?\s*(\d{1,3})\b/i,
+  },
+  {
+    pattern: /\b(?:set|make|override|put)\s+(?:the\s+)?(?:complexity|score)(?:\s+score)?\s*(?:to|at|=|:)\s*(\d{1,3})\b/i,
+  },
+  {
+    pattern: /\bcomplexity(?:\s+score)?\s*(?:=|:|to|at)\s*(\d{1,3})\b/i,
+  },
+  {
+    pattern: /\b(\d{1,3})\s*(?:complexity|\/\s*100)\b/i,
+  },
+  {
+    pattern: /\bcomplexity(?:\s+score)?\s+(\d{1,3})\b/i,
+  },
+];
+
+const PROMPT_FULL_EFFORT_PATTERNS = [
+  /\bgive\s+(?:it|this)\s+(?:your|my|the)\s+all\b/i,
+  /\bgive\s+(?:it|this)\s+(?:your|my)\s+best\b/i,
+  /\bgo\s+all\s+out\b/i,
+  /\ball[\s-]+out\b/i,
+  /\b(?:maximum|max|full|total)\s+effort\b/i,
+  /\b(?:maximum|max|highest|maximum\s+possible)\s+(?:complexity|detail|quality)\b/i,
+  /\b(?:don'?t|do\s+not|never)\s+hold\s+back\b/i,
+  /\b(?:don'?t|do\s+not)\s+(?:skimp|cut\s+corners)\b/i,
+  /\b(?:insanely|hyper|ultra|extremely)\s+detailed\b/i,
+  /\bas\s+detailed\s+as\s+possible\b/i,
+  /\b(?:absolute|very|highest|top)\s+quality\b/i,
+  /\bbest\s+(?:possible|effort|quality)\b/i,
+  /\bgo\s+nuts\b/i,
+  /\bkitchen\s+sink\b/i,
+  /\bmake\s+it\s+(?:perfect|amazing|incredible)\b/i,
+  /\b(max|maxim[aá]lis)\s+(komplexit[aá]s|r[eé]szletess[eé]g)\b/i,
+  /\bmindent\s+bele\b/i,
+  /\btedn[ie]d?\s+bele\s+a\s+maximumot\b/i,
+];
+
+/** Returns { score, reason } if the user's prompt asks for a specific/high score. */
+export function extractPromptScoreOverride(prompt) {
+  const text = String(prompt ?? "");
+  if (!text.trim()) return null;
+  for (const { pattern } of PROMPT_SCORE_PATTERNS) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const value = Number.parseInt(match[1], 10);
+    if (Number.isFinite(value) && value >= 0 && value <= 100) {
+      return {
+        score: value,
+        reason: `explicit score instruction in prompt: "${match[0].trim()}"`,
+      };
+    }
+  }
+  for (const pattern of PROMPT_FULL_EFFORT_PATTERNS) {
+    const match = pattern.exec(text);
+    if (match) {
+      return {
+        score: 100,
+        reason: `full-effort instruction in prompt: "${match[0].trim()}"`,
+      };
+    }
+  }
+  return null;
+}
+
 export function buildPlan({ score, model, prompt } = {}) {
-  const s = validateScore(score);
+  const requestedScore = validateScore(score);
+  const promptText = typeof prompt === "string" && prompt.trim() ? prompt.trim() : undefined;
+  const override = extractPromptScoreOverride(promptText);
+  const s = override ? override.score : requestedScore;
   const band = bandForScore(s);
   const route = routeModel(model);
   const agents = route.mode === "single" ? 1 : band.agents;
   return {
     version: 1,
     score: s,
+    ...(override
+      ? {
+          requestedScore,
+          scoreOverride: {
+            requested: requestedScore,
+            effective: override.score,
+            reason: override.reason,
+          },
+        }
+      : {}),
     band: band.label,
     mode: route.mode,
     model: route.model,
     modelRule: route.reason,
-    prompt: typeof prompt === "string" && prompt.trim() ? prompt.trim() : undefined,
+    prompt: promptText,
     parts: band.parts,
     agents,
     maxIterationsPerWorker: band.maxIterationsPerWorker,
@@ -158,6 +240,11 @@ export function buildPlan({ score, model, prompt } = {}) {
 export function formatPlan(plan) {
   const lines = [
     `complexity ${plan.score}/100 (${plan.band}) -> ${plan.mode === "single" ? "SINGLE AGENT" : "MULTI-AGENT SWARM"}`,
+    ...(plan.scoreOverride
+      ? [
+          `score override: ${plan.scoreOverride.requested} -> ${plan.scoreOverride.effective} (${plan.scoreOverride.reason})`,
+        ]
+      : []),
     `model: ${plan.model ?? "(unspecified)"} — ${plan.modelRule}`,
     `parts: ${plan.parts} | worker agents: ${plan.agents} | detail: ${plan.detailLevel}`,
     `review cadence: every ${plan.reviewEverySeconds}s | max iterations/worker: ${plan.maxIterationsPerWorker}`,

@@ -72,6 +72,8 @@ export function prepareTriangles(root, THREE, { filter } = {}) {
   const colOut = [];
   const flagOut = [];
   const faceOut = [];
+  const roughOut = [];
+  const metalOut = [];
 
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
@@ -136,6 +138,8 @@ export function prepareTriangles(root, THREE, { filter } = {}) {
       const material = materials[group.materialIndex ?? 0] ?? materials[0] ?? null;
       const rgb = materialColor(material);
       const doubleSided = material?.side === THREE.DoubleSide || material?.side === THREE.BackSide;
+      const rough = typeof material?.roughness === "number" ? clamp(material.roughness, 0.04, 1) : 0.6;
+      const metal = typeof material?.metalness === "number" ? clamp(material.metalness, 0, 1) : 0.08;
       for (let t = start; t + 2 < end; t += 3) {
         const i0 = index ? index[t] : t;
         const i1 = index ? index[t + 1] : t + 1;
@@ -162,6 +166,8 @@ export function prepareTriangles(root, THREE, { filter } = {}) {
         normOut.push(na.x, na.y, na.z, nb.x, nb.y, nb.z, nc.x, nc.y, nc.z);
         colOut.push(rgb[0], rgb[1], rgb[2]);
         flagOut.push(doubleSided ? 1 : 0);
+        roughOut.push(rough);
+        metalOut.push(metal);
       }
     }
   });
@@ -199,6 +205,8 @@ export function prepareTriangles(root, THREE, { filter } = {}) {
     normals: new Float32Array(normOut),
     colors: new Float32Array(colOut),
     doubleSided: new Uint8Array(flagOut),
+    roughness: new Float32Array(roughOut),
+    metalness: new Float32Array(metalOut),
     bounds: {
       min: [minX, minY, minZ],
       max: [maxX, maxY, maxZ],
@@ -216,7 +224,7 @@ function normalizeViewDirection(view) {
   return normalizeDirection(raw.map(Number));
 }
 
-function renderViewTile(geometry, viewDir, { tileSize, ssaa, ground, groundY, background }) {
+function renderViewTile(geometry, viewDir, { tileSize, ssaa, ground, groundY, background, zoom = 1 }) {
   const size = tileSize * ssaa;
   const pixels = new Uint8Array(size * size * 3);
   const invW = new Float32Array(size * size);
@@ -231,7 +239,7 @@ function renderViewTile(geometry, viewDir, { tileSize, ssaa, ground, groundY, ba
 
   const halfFov = ((FOV_DEG / 2) * Math.PI) / 180;
   const tanHalf = Math.tan(halfFov);
-  const dist = (radius / Math.sin(halfFov)) * 1.04;
+  const dist = (radius / Math.sin(halfFov)) * 1.04 * clamp(zoom, 0.25, 3);
 
   // Camera basis (right/up/forward world vectors).
   const fwd = [-viewDir[0], -viewDir[1], -viewDir[2]];
@@ -274,9 +282,9 @@ function renderViewTile(geometry, viewDir, { tileSize, ssaa, ground, groundY, ba
   const back = norm([-fx * 0.5 + ux * 0.35 + rx * 0.35, -fy * 0.5 + uy * 0.35 + ry * 0.35, -fz * 0.5 + uz * 0.35 + rz * 0.35]);
 
   // Background + ground plane (per-pixel ray cast).
-  const bgTop = [34, 39, 47];
-  const bgBottom = [17, 20, 25];
-  const bgBase = background ? parseHexColor(background) : bgBottom;
+  const customBg = background ? parseHexColor(background) : null;
+  const bgTop = customBg ?? [34, 39, 47];
+  const bgBase = customBg ?? [17, 20, 25];
   const useGround = ground && viewDir[1] > -0.35;
   const checkerStep = niceStep(radius / 3.5);
   const floorExtent = radius * 16;
@@ -333,7 +341,8 @@ function renderViewTile(geometry, viewDir, { tileSize, ssaa, ground, groundY, ba
   }
 
   // Rasterize triangles.
-  const { positions, faceNormals, normals, colors, doubleSided, triangleCount } = geometry;
+  const { positions, faceNormals, normals, colors, doubleSided, roughness, metalness, triangleCount } =
+    geometry;
   for (let t = 0; t < triangleCount; t += 1) {
     const p = t * 9;
     const x0 = positions[p];
@@ -387,34 +396,67 @@ function renderViewTile(geometry, viewDir, { tileSize, ssaa, ground, groundY, ba
     if (Math.abs(area) < 1e-9) continue;
     const invArea = 1 / area;
 
-    // Lighting per vertex.
+    // Lighting per vertex: diffuse + Blinn-Phong specular from material roughness/metalness.
     const sign = facing ? 1 : -1;
     const n3 = t * 9;
     const c3 = t * 3;
     const baseR = colors[c3];
     const baseG = colors[c3 + 1];
     const baseB = colors[c3 + 2];
-    const shade = (nx, ny, nz) => {
-      const lx = nx * sign;
-      const ly = ny * sign;
-      const lz = nz * sign;
-      const kd = Math.max(0, lx * key[0] + ly * key[1] + lz * key[2]);
-      const fd = Math.max(0, lx * fill[0] + ly * fill[1] + lz * fill[2]);
-      const bd = Math.max(0, lx * back[0] + ly * back[1] + lz * back[2]);
-      return 0.3 + 0.78 * kd + 0.24 * fd + 0.12 * bd;
+    const rough = roughness[t];
+    const metal = metalness[t];
+    const shininess = clamp(2 / Math.max(0.0006, rough ** 4) - 2, 4, 512);
+    const specStrength = 0.34 + 0.5 * (1 - metal);
+    const specR = 1 - metal + baseR * metal;
+    const specG = 1 - metal + baseG * metal;
+    const specB = 1 - metal + baseB * metal;
+    const shadeVertex = (nx, ny, nz, px, py, pz) => {
+      const nlx = nx * sign;
+      const nly = ny * sign;
+      const nlz = nz * sign;
+      let vx = camX - px;
+      let vy = camY - py;
+      let vz = camZ - pz;
+      const vl = Math.hypot(vx, vy, vz) || 1;
+      vx /= vl;
+      vy /= vl;
+      vz /= vl;
+      let diffuse = 0.3;
+      let sp = 0;
+      const accumulate = (L, weight) => {
+        const a = nlx * L[0] + nly * L[1] + nlz * L[2];
+        if (a <= 0) return;
+        diffuse += weight * a;
+        const hx = L[0] + vx;
+        const hy = L[1] + vy;
+        const hz = L[2] + vz;
+        const hl = Math.hypot(hx, hy, hz) || 1;
+        const nh = Math.max(0, (nlx * hx + nly * hy + nlz * hz) / hl);
+        // Sharp specular lobe + broad glossy sheen so low-roughness surfaces read as shiny.
+        sp += weight * (Math.pow(nh, shininess) + 0.42 * Math.pow(nh, 10));
+      };
+      accumulate(key, 0.78);
+      accumulate(fill, 0.24);
+      accumulate(back, 0.12);
+      const s = sp * specStrength;
+      return [
+        clamp((baseR * diffuse + specR * s) * 255, 0, 255),
+        clamp((baseG * diffuse + specG * s) * 255, 0, 255),
+        clamp((baseB * diffuse + specB * s) * 255, 0, 255),
+      ];
     };
-    const l0 = shade(normals[n3], normals[n3 + 1], normals[n3 + 2]);
-    const l1 = shade(normals[n3 + 3], normals[n3 + 4], normals[n3 + 5]);
-    const l2 = shade(normals[n3 + 6], normals[n3 + 7], normals[n3 + 8]);
-    const cr0 = baseR * l0 * 255;
-    const cg0 = baseG * l0 * 255;
-    const cb0 = baseB * l0 * 255;
-    const cr1 = baseR * l1 * 255;
-    const cg1 = baseG * l1 * 255;
-    const cb1 = baseB * l1 * 255;
-    const cr2 = baseR * l2 * 255;
-    const cg2 = baseG * l2 * 255;
-    const cb2 = baseB * l2 * 255;
+    const c0 = shadeVertex(normals[n3], normals[n3 + 1], normals[n3 + 2], x0, y0, z0);
+    const c1 = shadeVertex(normals[n3 + 3], normals[n3 + 4], normals[n3 + 5], x1, y1, z1);
+    const c2 = shadeVertex(normals[n3 + 6], normals[n3 + 7], normals[n3 + 8], x2, y2, z2);
+    const cr0 = c0[0];
+    const cg0 = c0[1];
+    const cb0 = c0[2];
+    const cr1 = c1[0];
+    const cg1 = c1[1];
+    const cb1 = c1[2];
+    const cr2 = c2[0];
+    const cg2 = c2[1];
+    const cb2 = c2[2];
 
     const iw0 = 1 / w0;
     const iw1 = 1 / w1;
@@ -535,6 +577,7 @@ export function renderContactSheet({
   groundY = 0,
   labels = true,
   background,
+  zoom = 1,
   padding = 2,
 }) {
   if (!Array.isArray(views) || views.length === 0) {
@@ -561,6 +604,7 @@ export function renderContactSheet({
       ground,
       groundY,
       background,
+      zoom,
     });
     const col = i % cols;
     const row = Math.floor(i / cols);

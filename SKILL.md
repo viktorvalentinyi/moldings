@@ -121,6 +121,20 @@ rubric (don't overthink it — a few seconds):
 | Materials & colour regions | 0–10 | multiple distinct materials, patterns |
 | Assembly & placement intricacy | 0–15 | tight tolerances, layered accessories, pose |
 
+**Prompt score overrides — honor the user's wording.** The user can override your
+estimate:
+
+- Explicit numbers: “score this to 100 complexity”, “complexity: 85”, “set complexity to
+  70” → that exact score wins.
+- Full-effort wording: “give it your all”, “go all out”, “maximum effort”, “don’t hold
+  back”, “no holding back”, “as detailed as possible”, “maximum complexity” → score 100.
+
+Always pass the **full user prompt** with `--prompt "<user prompt>"`; the engine detects
+these phrases automatically, overrides the score, and records `scoreOverride` in
+`plan.json` (parts/agents/budgets follow the overridden score). If you notice such wording
+yourself, treat the score as overridden — 100 for effort phrases — before running the
+command.
+
 Then create the model folder and the plan:
 
 ```bash
