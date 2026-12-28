@@ -25,8 +25,25 @@ No npm install is needed. Node >= 20 required.
   binary glTF (`.glb`) via the bundled GLTFExporter.
 - **Art style belongs to the user.** Follow the prompt / reference image (realistic,
   stylized, low-poly, toon, voxel, painterly, …). Do not impose a default style.
+- **No rigid low-poly shapes unless the user explicitly asked for them.** By default
+  avoid raw boxy primitives, sharp un-beveled slabs and low segment counts. Use smooth
+  silhouettes (cylinders/spheres 24–64 segments, lathe/extrude/curve-based forms),
+  bevels or chamfers on hard edges, rounded transitions, layered detail and refined
+  proportions. Only go low-poly / voxel / blocky / retro when the prompt or reference
+  explicitly requests that style.
+- **Pieces must fit together to the pixel.** Treat metric dimensions as exact contracts:
+  mating parts must match exactly (same radius / same contact plane / same axis), with
+  no guessing, no hairline gaps, no floating pieces and no unintended clipping. Share
+  dimensions between parts as constants and align against measured bounds/anchors (see
+  “Precision & assembly” below). “Close enough” is a defect.
 - **Look at every image you rely on.** Read the PNG preview files with your image
   viewer/read tool before judging or continuing. Never claim success without viewing.
+- **Judge the painted model, and watch for blurry textures.** Colors, materials and
+  any painted/textured surfaces are part of the deliverable. Check that the painted
+  look matches the prompt/reference and that textures are crisp: no blurry,
+  low-resolution, stretched or muddy texture maps, no visible UV seams, no smeared
+  patterns on curved or large surfaces. Use high enough texture resolution / clean
+  procedural patterns and fix blur before finishing.
 - Model folder layout (the contract):
 
 ```
@@ -70,6 +87,11 @@ $M plan --score <S> --model "<your-model-id>" --prompt "<user prompt>" --out <mo
 - **mode**: `single` for **Claude Opus (any), any Gemini model, or ChatGPT Astra** — do
   everything yourself, no worker agents. `swarm` for **every other model** — you are the
   head orchestrator and must spawn worker agents.
+- **Opus guard (no swarms on Opus):** if you are Claude Opus, **never spawn worker
+  agents or any subagents** — Opus runs are expensive and extra agents burn excessive
+  usage. `mode` is `single`, `agents` = 1: do the whole task sequentially in this one
+  context regardless of complexity score. If you are unsure of your model id and you
+  might be Opus, default to single-agent (no swarm).
 - **parts** — how many independent parts to split the model into.
 - **agents** — how many worker agents to create (1 in single mode).
 - **reviewEverySeconds** — how often you must check worker output while they run.
@@ -94,15 +116,18 @@ to this device (`~/.moldings/kb`).
 
 1. Split the asset into `plan.parts` parts. For each: `name`, `brief` (geometry,
    proportions, colours), `origin` (local origin convention & size), `placement`
-   (where it sits in the whole), `colours/materials`. Write `<model-dir>/parts.json`.
-   Parts should be independently buildable and easy to place (e.g. `base`, `body`,
-   `head`, `wings`, `left-leg`, `right-leg`, `lid`, `handle`).
+   (where it sits in the whole, exact numbers), `colours/materials`. Write
+   `<model-dir>/parts.json` and a shared `<model-dir>/parts/dimensions.mjs` with every
+   dimension / contact plane / mate radius. Parts should be independently buildable
+   and easy to place (e.g. `base`, `body`, `head`, `wings`, `left-leg`, `right-leg`,
+   `lid`, `handle`).
 2. Spawn up to `plan.agents` worker agents concurrently, using the host harness's
    subagent/agent tool (for example: **Vorkspace/ZCode** `Agent` tool; **Claude Code**
    `Task`; **Codex** `spawn_agent`; **Cursor** `Task`; **OpenCode** `task`). Fill
    `templates/WORKER.md` (in the engine repo) per worker: part name, file path, brief,
-   origin/scale, placement hint, style, budget (`workerTimeBudgetSec`,
-   `maxIterationsPerWorker`), and the commands below.
+   origin/scale, placement hint with exact numbers, the shared `dimensions.mjs` values,
+   style (no rigid low-poly shapes unless the user asked for that style), budget
+   (`workerTimeBudgetSec`, `maxIterationsPerWorker`), and the commands below.
    - If the harness has **no subagent tool**: use the optional API runner from the
      orchestrator — `$M agent-run --model <worker-model> --prompt-file <brief.md> --image <png> --json`
      (needs one of `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`).
@@ -160,6 +185,47 @@ demands (`draft` = one pass; `standard` = a couple; `high` = refine until finish
 
 `--views 4` sheet layout: 1 = front-right 3/4, 2 = back-left 3/4, 3 = front, 4 = top.
 
+### Fast rasterizer previews (PNG contact sheets — the only preview path)
+
+Visual checks use the built-in CPU rasterizer (`preview` / `verify`), never a browser
+server or live renderer: it renders straight from the in-memory Three.js geometry into
+a small labeled PNG, which is the fastest, cheapest way for you to look at the model.
+
+- Iteration sheet: `$M preview <model-dir> --views 4 --size 256 --out <model-dir>/previews/overview.png --json`
+  (sheet layout: 1 = front-right 3/4, 2 = back-left 3/4, 3 = front, 4 = top).
+- Close-up of one part: add `--filter <name>`; more angles: `--views 6 --seed <n>`.
+- Final check: `$M verify <model-dir>` (6 random well-spaced angles, see Step 5).
+- Keep check images small (≤256 px tiles) and read one sheet per check — do not
+  re-render or inspect the same thing twice.
+
+## Precision & assembly — fit pieces to the pixel
+
+Placement accuracy matters as much as shape quality. Treat the model as one measured
+assembly, never as independent parts tossed near each other:
+
+1. **One shared dimension sheet.** Put every dimension and position in
+   `parts/dimensions.mjs` (or exported constants in `source.mjs`): heights, radii, wall
+   thickness, contact planes, mate positions. Every part imports the same numbers —
+   never re-estimate a mating size in another module.
+2. **Match mates exactly.** Contacts are either flush (same plane/radius) or a tiny
+   deliberate embed (e.g. 2–5 mm) — never hairline gaps and never obvious clipping.
+   Examples: peg radius = hole radius; lid lip inner radius = vessel inner radius; a
+   stacked part starts exactly at the previous part's top `y` (`topY = bottomY + height`).
+3. **Align to anchors, not eyeballs.** Compute each part's real bounds (`Box3.setFromObject`
+   or `asset.json`) and place children from measured anchor points using real numbers in
+   `position.set(x, y, z)` / `rotation` / `scale`. Mirror exactly (`-x`, `Math.PI`
+   rotations) and reuse the same geometry for repeated elements so they are identical.
+4. **Keep local origins meaningful.** A part's local origin is its mount point (bottom
+   centre, hinge axis, socket centre), documented in its brief, so the orchestrator can
+   place it with one translation/rotation.
+5. **Check in renders, then fix numbers.** Use `--filter <part>` close-ups and the
+   final 6-angle sheet to confirm: flush seams, no gaps at joints, no unwanted
+   intersections, repeated elements evenly spaced and symmetric, nothing floating,
+   top/bottom faces of stacked pieces meeting exactly.
+6. In swarm mode give each worker the shared dimension sheet and its exact mate sizes
+   and placement numbers; on assembly re-measure each part's bounds and correct offsets
+   until the numbers meet.
+
 ## Step 5 — final 6-angle check (always required)
 
 ```bash
@@ -173,14 +239,24 @@ them into one labeled sheet (digits 1–6) and reports bounds checks
 Look at every numbered view. Check in particular:
 
 - every part from `parts.json` is present and visible from a sensible angle;
-- **placement & alignment**: parts touch / connect correctly, nothing floats, clips
-  badly or is offset; symmetry holds where expected;
-- **proportions** match the prompt / reference (relative sizes, height/width ratios);
+- **to-the-pixel placement & alignment**: every joint is flush or intentionally
+  embedded (no hairline gaps, no floating pieces, no visible clipping), stacked pieces
+  meet at the same `y`/plane, sockets and pegs share the same radius/axis, repeated and
+  mirrored parts are identical and symmetric — check each joint closely with
+  `--filter <part>` close-ups;
+- **proportions** match the prompt / reference (relative sizes, height/width ratios,
+  nothing stretched or squashed);
 - model rests on the floor (`y = 0`) and is centred (unless the user asked otherwise);
-- colours / materials and overall silhouette read like the requested asset.
+- **painted/model finish**: colours, materials and painted/textured details match the
+  request and are clean — judge the painted look, with no blurry/low-res/stretched
+  textures, visible seams or muddy colour regions;
+- overall silhouette reads like the requested asset, with smooth refined forms (no
+  rigid low-poly blockiness unless the user explicitly requested it).
 
-If something is off: write a short fix list (≤ 5 precise items), apply it (to workers or
-directly), rebuild the preview and run `verify` again. Prefer at most 2–3 final rounds.
+If anything is off: write a short fix list (≤ 5 precise items with numbers), apply it
+(to workers or directly), rebuild the preview and run `verify` again. Prefer at most
+2–3 final rounds — but never stop while a visible seam, gap, misalignment or wrong
+proportion remains.
 
 ## Step 6 — export
 

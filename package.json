@@ -1,6 +1,6 @@
 {
   "name": "moldings",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Code-first 3D modeling skill + engine for any coding harness: Three.js -> GLB, fast multi-view previews, swarm orchestration, complexity planning and a local learning knowledge base.",
   "license": "MIT",
   "type": "module",

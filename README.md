@@ -1,5 +1,7 @@
 # Moldings
 
+<img src="icon.png" width="104" alt="Moldings icon" align="right" />
+
 **Code-first 3D modeling — as a skill + engine for any coding harness.**
 
 Moldings turns a coding agent into a 3D modeler: the agent writes Three.js code, the
@@ -29,7 +31,8 @@ prompt ──> complexity score (0–100) ──> execution plan
 | **Three.js → GLB** | Bundled Three.js r187 + `GLTFExporter`. Any module exporting `build(THREE)` → `model.glb` + `asset.json` (bounds, triangle/mesh/material stats). |
 | **Fast previews** | A dependency-free CPU rasterizer renders the in-memory scene straight from geometry into labeled PNG contact sheets — no GPU, no browser, no GLB round-trip. Used mid-progress and for final review. |
 | **Complexity benchmark** | The AI gives a quick 0–100 score right after the prompt. Deterministic bands turn it into: number of parts, number of worker agents, review cadence, per-worker time budget, total budget and detail level. |
-| **Swarm orchestration** | For every model except **Claude Opus, any Gemini model and ChatGPT Astra**, multiple worker agents each build one part (`parts/<part>.mjs`) while a head orchestrator polls previews every `reviewEverySeconds`, gives short feedback, interrupts/reassigns runaway workers and assembles the model. Exempt models run single-agent. |
+| **Swarm orchestration** | For every model except **Claude Opus, any Gemini model and ChatGPT Astra**, multiple worker agents each build one part (`parts/<part>.mjs`) while a head orchestrator polls previews every `reviewEverySeconds`, gives short feedback, interrupts/reassigns runaway workers and assembles the model. Exempt models run single-agent; **Claude Opus never spawns subagents/swarms** (no excess usage). |
+| **Precision & style guidance** | The skill demands **pixel-accurate assembly** (shared dimension sheet, exact mates, flush or tiny-embed joints, anchor-based placement, no gaps/floating/clipping) and **no rigid low-poly / blocky primitives unless the user explicitly asked for that style** — default to smooth refined forms (24–64 segments, bevels, layered detail). It also tells the agent to judge the painted model and watch for blurry / stretched textures. |
 | **Final 6-angle check** | `verify` picks **6 random view directions with ≥ 45° minimum pairwise separation** and mixed elevations (randomly rotated octahedron), renders one labeled sheet, and reports floor/centering/triangle checks. The orchestrator checks every part for placement, alignment and proportions. |
 | **Local self-improvement KB** | A small local RAG knowledge base at `~/.moldings/kb/entries.jsonl` (per device, never uploaded). Retrieved before planning, updated after finished work with 0–3 validated, distilled lessons. BM25-style lexical search, dedupe/merge, prune. |
 | **Optional API runner** | If a harness has no subagent tool (or you prefer), `moldings agent-run` calls an OpenAI-compatible, Anthropic or Gemini API directly with env keys and inline images. |
@@ -90,8 +93,9 @@ moldings agent-run --model <id> --prompt <text> | --prompt-file <file>
 | 61–80 | complex | 8 | 4 | 45 s | 4 | 210 s | 720 s | high |
 | 81–100 | intricate | 12 | 6 | 30 s | 5 | 300 s | 900 s | high |
 
-Routing: **Claude Opus** (any), **any Gemini**, **ChatGPT Astra** → `single` (agents = 1).
-Every other model (or no model id) → `swarm`.
+Routing: **Claude Opus** (any), **any Gemini**, **ChatGPT Astra** → `single` (agents = 1,
+no subagents — on Opus this is a hard guard to avoid excessive usage). Every other model
+(or no model id) → `swarm`.
 
 ### Optional API runner env vars
 
@@ -120,6 +124,24 @@ export default function build(THREE) {
 - `build` writes `model.glb` (glTF 2.0 binary, sha checkable bytes) and `asset.json`:
   `{ file, bytes, triangles, meshes, materials, bounds{min,max,size,center}, upAxis, unit }`.
 - Empty/degenerate bounds fail instead of writing a broken GLB.
+
+## Precision, assembly & style defaults
+
+The skill encodes three hard quality bars:
+
+- **Fit to the pixel.** All metric dimensions live in one shared
+  `parts/dimensions.mjs`; mating parts match exactly (same radius, contact plane, axis);
+  contacts are flush or a tiny deliberate embed (2–5 mm) — no hairline gaps, floating
+  parts or unintended clipping. Parts have meaningful local origins (mount points) and
+  are placed from measured bounds/anchors with real numbers, then checked again in
+  renders (`preview --filter`, `verify`).
+- **No rigid low-poly shapes by default.** Raw boxy slabs, sharp un-beveled edges and
+  low segment counts are only allowed when the user explicitly asks for a low-poly /
+  voxel / blocky / retro style. Otherwise: smooth silhouettes (cylinders/spheres 24–64
+  segments, lathe/extrude/curve forms), bevels/chamfers, layered detail.
+- **Judge the painted model.** Colours, materials and painted/textured surfaces are
+  checked against the prompt/reference — crisp details, no blurry or low-resolution
+  textures, no stretched UVs or muddy patches.
 
 ## Fast preview renderer
 
@@ -154,6 +176,7 @@ numbered tiles in one contact sheet PNG.
 
 ```
 bin/moldings.mjs          CLI entry
+icon.png                  repository icon (glossy black cube with M on each face)
 src/plan.mjs              complexity bands + model routing
 src/scene.mjs             load scene (loader hook, FileReader polyfill), analyze
 src/build.mjs             GLB export + asset.json
